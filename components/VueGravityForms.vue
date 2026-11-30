@@ -16,6 +16,7 @@ import AddressField from "./form/AddressField.vue";
 import ImageChoiceField from "./form/ImageChoiceField.vue";
 import NameField from "./form/NameField.vue";
 import HtmlField from "./form/HtmlField.vue";
+import SignatureField from "./form/SignatureField.vue";
 
 import { useFieldComponents } from './composables/useFieldComponents';
 import { useConditionalLogic } from './composables/useConditionalLogic';
@@ -810,6 +811,10 @@ const isHtmlFieldType = (fieldType) => {
   return ['html'].includes(fieldType);
 };
 
+const isSignatureFieldType = (fieldType) => {
+  return ['signature'].includes(fieldType);
+};
+
 const isCheckboxBacked = (field) => field.inputType === 'checkbox';
 
 onMounted(() => {
@@ -1000,6 +1005,16 @@ onMounted(() => {
             <!-- File Upload Field -->
             <FileUploadField
                 v-else-if="isFileUploadFieldType(field.type)"
+                :field="field"
+                :form-id="formId"
+                v-model="formData[`input_${field.id}`]"
+                :error-message="fieldErrors[field.id]"
+                :has-error="!!fieldErrors[field.id]"
+            />
+
+            <!-- Signature Field -->
+            <SignatureField
+                v-else-if="isSignatureFieldType(field.type)"
                 :field="field"
                 :form-id="formId"
                 v-model="formData[`input_${field.id}`]"
@@ -1901,6 +1916,112 @@ fieldset.gfield_contains_phone > legend.gfield_label {
   color: var(--gf-error-color);
   cursor: pointer;
   margin-left: 8px;
+}
+
+/* Signature Field */
+.gfield_signature_ui_container {
+  width: 100%;
+}
+
+.gfield_signature_container {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.gfield_signature_canvas {
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.gfield_signature_canvas:focus-visible,
+.gfield_signature_text_input:focus-visible {
+  outline: 2px solid var(--gf-primary-color);
+  outline-offset: 2px;
+}
+
+.gfield_error .gfield_signature_container {
+  border-color: var(--gf-error-color) !important;
+}
+
+.gfield_signature_container--type {
+  display: flex;
+  align-items: center;
+}
+
+.gform_wrapper .gfield_signature_text_input,
+.gfield_signature_text_input {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0 20px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 2em;
+  box-sizing: border-box;
+}
+
+.gfield_signature_text_input::placeholder {
+  font-family: inherit;
+  font-size: 1rem;
+  opacity: 0.6;
+}
+
+.gfield_signature_toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gfield_signature_font_options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gfield_signature_font_option {
+  max-width: 140px;
+  padding: 4px 10px;
+  overflow: hidden;
+  border: 1px solid var(--gf-border-color);
+  border-radius: 4px;
+  background: var(--gf-background-color);
+  font-size: 1.1em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gfield_signature_font_option.is-selected {
+  border-color: var(--gf-primary-color);
+  box-shadow: inset 0 0 0 1px var(--gf-primary-color);
+}
+
+.gfield_signature_toolbar_actions {
+  display: flex;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.gfield_signature_button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gf-primary-color);
+  font-size: 0.875em;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.gfield_signature_button:disabled {
+  color: var(--gf-disabled-color);
+  text-decoration: none;
+  cursor: default;
 }
 
 /* Preview Area */

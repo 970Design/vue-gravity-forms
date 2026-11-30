@@ -18,6 +18,7 @@ declare module '@970design/vue-gravity-forms' {
         | 'image_choice'
         | 'name'
         | 'html'
+        | 'signature'
 
     // Field choice type
     interface GravityFormFieldChoice {
@@ -59,6 +60,18 @@ declare module '@970design/vue-gravity-forms' {
         showCountryCode?: boolean
         countrySublabel?: string
         phoneSublabel?: string
+        // Signature field (type: 'signature') only. Defaults match the
+        // Gravity Forms Signature Add-On. The field's value is a PNG data
+        // URI (with `;background-color:<color>` appended), or '' when empty.
+        penSize?: number | string
+        penColor?: string
+        backgroundColor?: string
+        borderColor?: string
+        borderStyle?: string
+        borderWidth?: number | string
+        boxWidth?: number | string
+        showFontOptions?: boolean
+        defaultFont?: 'script' | 'handwritten' | 'print'
     }
 
     // Form confirmation interface
@@ -110,3 +123,4 @@ declare module '@/components/form/AddressField.vue'
 declare module '@/components/form/ImageChoiceField.vue'
 declare module '@/components/form/NameField.vue'
 declare module '@/components/form/HtmlField.vue'
+declare module '@/components/form/SignatureField.vue'

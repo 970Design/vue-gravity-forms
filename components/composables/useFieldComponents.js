@@ -13,6 +13,7 @@ import SectionBreakField from "../form/SectionBreakField.vue";
 import AddressField from "../form/AddressField.vue";
 import ImageChoiceField from "../form/ImageChoiceField.vue";
 import NameField from "../form/NameField.vue";
+import SignatureField from "../form/SignatureField.vue";
 
 export function useFieldComponents(customComponents) {
 	const defaultComponents = {
@@ -33,7 +34,8 @@ export function useFieldComponents(customComponents) {
 		section: SectionBreakField,
 		address: AddressField,
 		image_choice: ImageChoiceField,
-		name: NameField
+		name: NameField,
+		signature: SignatureField
 	};
 
 	const fieldComponents = computed(() => ({

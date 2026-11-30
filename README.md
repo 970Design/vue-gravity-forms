@@ -118,6 +118,14 @@ While the form schema is being fetched from WordPress, a skeleton preloader is d
 
 Fields are placed on Gravity Forms' 12-column layout grid using each field's `layoutGridColumnSpan`, with matching `gfield--width-*` classes and CSS Grid styling included by default — no additional setup required. Custom `.gform_fields`/`.gfield` CSS in your project should avoid overriding `display` at a higher specificity, or the grid layout won't take effect.
 
+## Large File Uploads
+
+Files are uploaded in chunks when the form is submitted, so large files aren't limited by PHP's `post_max_size`, a proxy's request size limit, or a single request's timeout — no additional setup required. The companion plugin chooses the chunk size (5 MB by default, lowered to fit the server's limits), failed chunks are retried automatically, and a progress bar (`.gform_upload_progress`) is shown above the submit button while files upload. Files finish uploading before the reCAPTCHA token is requested, so long uploads can't expire it.
+
+The field's **Maximum File Size** and **Allowed File Extensions** settings are checked before any bytes are sent, with errors shown on the field. If the form comes back with validation errors on other fields, resubmitting reuses the files already uploaded.
+
+Chunked uploads require a version of the companion plugin that includes them. With older plugin versions the component falls back automatically to sending files in the submission request itself.
+
 ## Gravity Forms 3.0 Support
 
 This package supports Gravity Forms 3.0, including its new international

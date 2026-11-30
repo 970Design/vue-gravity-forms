@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted, nextTick, computed } from "vue";
+import { ref, reactive, onMounted, onBeforeUnmount, nextTick, computed } from "vue";
 import { load } from 'recaptcha-v3';
 import TextField from "./form/TextField.vue";
 import PhoneField from "./form/PhoneField.vue";
@@ -22,6 +22,7 @@ import { useFieldComponents } from './composables/useFieldComponents';
 import { useConditionalLogic } from './composables/useConditionalLogic';
 import { getGridColumnClass } from './composables/useGridClass';
 import { sharedJson, cloneJson } from './composables/useSharedFetch';
+import { useChunkedUpload, ChunkedUploadsUnsupportedError } from './composables/useChunkedUpload';
 
 const props = defineProps({
   endpoint: {
@@ -109,6 +110,15 @@ if (endpoint) {
   console.error('No endpoint provided');
   throw new Error('No endpoint provided');
 }
+
+// Chunked file uploads (see composables/useChunkedUpload.js)
+const chunkedUpload = useChunkedUpload({ endpoint, formId, apiKey });
+const uploadProgress = ref(null); // 0–100 while files upload before submission, otherwise null
+let uploadAbortController = null;
+
+onBeforeUnmount(() => {
+  uploadAbortController?.abort();
+});
 
 // Create headers for API requests
 const getApiHeaders = () => {
@@ -524,8 +534,85 @@ const scrollToFirstError = () => {
   });
 };
 
+// All fields visible for submission (considering conditional logic)
+const getVisibleSubmissionFields = () => form.value.fields.filter(field => {
+  if (field.type === 'page') return false;
+  const { isFieldVisible } = useConditionalLogic(field, formData, allFields);
+  return isFieldVisible.value;
+});
+
+// Upload the selected files of visible file fields in chunks, before the form
+// is submitted. Returns:
+// - { [fieldId]: uploadId[] } to send in place of the files,
+// - null when the plugin predates chunked uploads (files go in the submission itself),
+// - false when an upload failed (errors are already set).
+const uploadFiles = async () => {
+  const uploads = [];
+
+  getVisibleSubmissionFields()
+    .filter(field => isFileUploadFieldType(field.type))
+    .forEach(field => {
+      const value = formData.value[`input_${field.id}`];
+      const files = (Array.isArray(value) ? value : [value]).filter(file => file instanceof File);
+
+      files.forEach(file => uploads.push({ field, file }));
+    });
+
+  if (!uploads.length) {
+    return {};
+  }
+
+  const totalBytes = uploads.reduce((sum, { file }) => sum + file.size, 0) || 1;
+  const sentBytes = uploads.map(() => 0);
+  const uploadedFiles = {};
+  let currentField = null;
+
+  uploadAbortController = new AbortController();
+  uploadProgress.value = 0;
+
+  try {
+    // One file at a time keeps the server's disk and the connection under control.
+    for (const [index, { field, file }] of uploads.entries()) {
+      currentField = field;
+      const uploadId = await chunkedUpload.uploadFile(file, field.id, {
+        signal: uploadAbortController.signal,
+        onProgress: (bytes) => {
+          sentBytes[index] = bytes;
+          const sent = sentBytes.reduce((sum, value) => sum + value, 0);
+          uploadProgress.value = Math.min(100, Math.round((sent / totalBytes) * 100));
+        },
+      });
+
+      (uploadedFiles[field.id] ||= []).push(uploadId);
+    }
+
+    return uploadedFiles;
+  } catch (err) {
+    if (err instanceof ChunkedUploadsUnsupportedError) {
+      return null;
+    }
+
+    if (uploadAbortController?.signal.aborted) {
+      return false;
+    }
+
+    if (err.fieldMessage && currentField) {
+      fieldErrors[currentField.id] = err.fieldMessage;
+    }
+
+    errorMessage.value = err.message || 'File upload failed.';
+
+    return false;
+  } finally {
+    uploadAbortController = null;
+    uploadProgress.value = null;
+  }
+};
+
 // Submit form using the new secure endpoint
-const performFormSubmission = async (recaptchaToken = null) => {
+// uploadedFiles: { [fieldId]: uploadId[] } from uploadFiles(); file fields listed
+// there send their upload IDs instead of the files.
+const performFormSubmission = async (recaptchaToken = null, uploadedFiles = null) => {
   loading.value = true;
   errorMessage.value = "";
   successMessage.value = "";
@@ -538,12 +625,7 @@ const performFormSubmission = async (recaptchaToken = null) => {
     fd.append('recaptcha_token', recaptchaToken);
   }
 
-  // Get all visible fields for submission (considering conditional logic)
-  const visibleFields = form.value.fields.filter(field => {
-    if (field.type === 'page') return false;
-    const { isFieldVisible } = useConditionalLogic(field, formData, allFields);
-    return isFieldVisible.value;
-  });
+  const visibleFields = getVisibleSubmissionFields();
 
   // Handle form data submission
   Object.entries(formData.value).forEach(([fieldKey, fieldValue]) => {
@@ -564,8 +646,16 @@ const performFormSubmission = async (recaptchaToken = null) => {
     if (field && isFileUploadFieldType(field.type)) {
       // Check if this is a multi-file upload field
       const isMultiFile = field.multipleFiles === true || field.multipleFiles === 1;
+      const uploadIds = uploadedFiles?.[field.id];
 
-      if (isMultiFile) {
+      if (uploadIds) {
+        // Already uploaded in chunks: send the upload IDs in place of the files
+        if (isMultiFile) {
+          uploadIds.forEach(uploadId => fd.append(`${fieldKey}[]`, uploadId));
+        } else if (uploadIds.length) {
+          fd.append(fieldKey, uploadIds[0]);
+        }
+      } else if (isMultiFile) {
         // Multi-file upload - append with array notation
         if (Array.isArray(fieldValue) && fieldValue.length > 0) {
           fieldValue.forEach((file, index) => {
@@ -686,12 +776,21 @@ const performFormSubmission = async (recaptchaToken = null) => {
     }
 
     if (response.ok) {
+      // The server has consumed the chunked uploads
+      chunkedUpload.forgetAll();
       resetForm();
       handleConfirmation(data);
     } else {
       if (data.validation_messages) {
         Object.entries(data.validation_messages).forEach(([fieldId, message]) => {
           fieldErrors[fieldId] = message;
+
+          // An error on a file field means its upload expired or was rejected,
+          // so send the file again on the next attempt
+          const value = formData.value[`input_${fieldId}`];
+          (Array.isArray(value) ? value : [value])
+            .filter(file => file instanceof File)
+            .forEach(file => chunkedUpload.forget(file));
         });
       }
       errorMessage.value = data.message || data.error || `HTTP ${response.status}: ${responseText}`;
@@ -711,7 +810,25 @@ const submitForm = async (event) => {
     event.preventDefault();
   }
 
+  if (loading.value) {
+    return;
+  }
+
   if (!validateCurrentPage()) {
+    scrollToFirstError();
+    return;
+  }
+
+  // Upload files first. reCAPTCHA comes after because its token expires after
+  // two minutes, which a large upload can easily exceed.
+  loading.value = true;
+  errorMessage.value = "";
+  Object.keys(fieldErrors).forEach(key => delete fieldErrors[key]);
+
+  const uploadedFiles = await uploadFiles();
+
+  if (uploadedFiles === false) {
+    loading.value = false;
     scrollToFirstError();
     return;
   }
@@ -722,19 +839,21 @@ const submitForm = async (event) => {
       const token = await recaptcha.execute('gravityform');
 
       if (!token) {
+        loading.value = false;
         errorMessage.value = 'reCAPTCHA verification failed. Please try again.';
         scrollToFirstError();
         return;
       }
 
-      await performFormSubmission(token);
+      await performFormSubmission(token, uploadedFiles);
     } catch (error) {
       console.error('reCAPTCHA error:', error);
+      loading.value = false;
       errorMessage.value = 'reCAPTCHA verification failed. Please try again.';
       scrollToFirstError();
     }
   } else {
-    await performFormSubmission();
+    await performFormSubmission(null, uploadedFiles);
   }
 };
 
@@ -1095,6 +1214,22 @@ onMounted(() => {
       </div>
 
       <div class="gform_footer top_label">
+        <!-- File upload progress (files upload in chunks before the form submits) -->
+        <div
+            v-if="uploadProgress !== null"
+            class="gform_upload_progress"
+            role="progressbar"
+            aria-label="Uploading files"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="uploadProgress"
+        >
+          <div class="gform_upload_progress_bar">
+            <div class="gform_upload_progress_fill" :style="{ width: uploadProgress + '%' }"></div>
+          </div>
+          <div class="gform_upload_progress_text">Uploading files… {{ uploadProgress }}%</div>
+        </div>
+
         <div class="gform_page_footer">
           <!-- Previous Button -->
           <button
@@ -1117,7 +1252,7 @@ onMounted(() => {
               class="gform_submit_button gform_button button"
               :disabled="loading"
           >
-            {{ loading ? 'Submitting...' : nextButtonText }}
+            {{ uploadProgress !== null ? 'Uploading...' : (loading ? 'Submitting...' : nextButtonText) }}
           </button>
 
           <button
@@ -2056,6 +2191,29 @@ fieldset.gfield_contains_phone > legend.gfield_label {
   height: 100%;
   background: var(--gf-primary-color);
   transition: width 0.3s ease;
+}
+
+/* Chunked upload progress (shown above the submit button while files upload) */
+.gform_upload_progress {
+  margin-bottom: 1rem;
+}
+
+.gform_upload_progress_bar {
+  height: 6px;
+  background: var(--gf-border-color);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.gform_upload_progress_fill {
+  height: 100%;
+  background: var(--gf-primary-color);
+  transition: width 0.3s ease;
+}
+
+.gform_upload_progress_text {
+  margin-top: 0.5rem;
+  font-size: 0.875rem;
 }
 
 /* Multi-page Navigation */

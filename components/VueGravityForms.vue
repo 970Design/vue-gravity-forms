@@ -781,8 +781,11 @@ const performFormSubmission = async (recaptchaToken = null, uploadedFiles = null
       resetForm();
       handleConfirmation(data);
     } else {
-      if (data.validation_messages) {
-        Object.entries(data.validation_messages).forEach(([fieldId, message]) => {
+      // WP_Error responses nest them under `data`; keep the top-level form as a fallback
+      const validationMessages = data.data?.validation_messages ?? data.validation_messages;
+
+      if (validationMessages) {
+        Object.entries(validationMessages).forEach(([fieldId, message]) => {
           fieldErrors[fieldId] = message;
 
           // An error on a file field means its upload expired or was rejected,
